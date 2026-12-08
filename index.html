@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#06070f" />
+  <link id="pwa-manifest-link" rel="manifest" />
   <title>COMEBACK 2027 — Arjuna JEE 2.0 & Project 60 Master Tracker</title>
 
   <!-- Typography -->
@@ -2650,6 +2651,70 @@
         </div>
       </div>
 
+      <!-- Smartphone Notifications & App Install Card -->
+      <div class="glass-card glow-violet" style="margin-bottom:18px;">
+        <div class="section-header">
+          <div class="section-title">
+            <i data-lucide="bell-ring" style="color:var(--amber-bright);"></i>
+            <span>Smartphone Interval Reminders & App Install</span>
+          </div>
+          <span id="set-notif-perm-badge" class="tag tag-cycle mono">Permission: Default</span>
+        </div>
+
+        <form id="form-settings-notifications" class="form-grid" style="margin-bottom:14px;">
+          <div class="field">
+            <label for="set-notif-enabled">Daily Reminders</label>
+            <select id="set-notif-enabled" class="select">
+              <option value="true">ON (Active)</option>
+              <option value="false">OFF (Muted)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="set-notif-interval">Remind Every</label>
+            <select id="set-notif-interval" class="select mono">
+              <option value="1">1 Hour</option>
+              <option value="2">2 Hours</option>
+              <option value="3">3 Hours</option>
+              <option value="4">4 Hours</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="set-notif-start">Active From (Hour)</label>
+            <select id="set-notif-start" class="select mono">
+              <option value="6">06:00 AM</option>
+              <option value="13">01:00 PM</option>
+              <option value="14">02:00 PM</option>
+              <option value="16">04:00 PM</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="set-notif-end">Active Until (Hour)</label>
+            <select id="set-notif-end" class="select mono">
+              <option value="21">09:00 PM</option>
+              <option value="22">10:00 PM</option>
+              <option value="23">11:00 PM</option>
+            </select>
+          </div>
+          <div class="field">
+            <button type="submit" class="btn btn-primary" style="width:100%;">
+              <i data-lucide="save"></i><span>Save Reminder Settings</span>
+            </button>
+          </div>
+        </form>
+
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-emerald btn-sm" id="btn-enable-notifs">
+            <i data-lucide="bell"></i><span>1. Allow Notifications</span>
+          </button>
+          <button type="button" class="btn btn-amber btn-sm" id="btn-test-notif">
+            <i data-lucide="send"></i><span>2. Send Test Notification Now</span>
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-install-pwa" style="display:none;">
+            <i data-lucide="smartphone"></i><span>Install Comeback 2027 App</span>
+          </button>
+        </div>
+      </div>
+
       <!-- Cloud Sync & Backup Control -->
       <div class="glass-card glow-emerald">
         <div class="section-header">
@@ -3015,7 +3080,13 @@
           p60StartDate: "2026-12-10",
           p60EndDate: "2027-02-09",
           quotas: { present: 1, absent: 2, sunday: 3 },
-          weeklySchoolTarget: 3
+          weeklySchoolTarget: 3,
+	  notifications: {
+            enabled: false,
+            intervalHours: 2,
+            startHour: 14,
+            endHour: 23
+          }
         },
         chapters: SEED_CHAPTERS.map(c => ({ ...c })),
         dailyLogs: {
@@ -3058,7 +3129,8 @@
             ...def.settings,
             ...(parsed.settings || {}),
             timings: { ...def.settings.timings, ...(parsed.settings?.timings || {}) },
-            quotas: { ...def.settings.quotas, ...(parsed.settings?.quotas || {}) }
+            quotas: { ...def.settings.quotas, ...(parsed.settings?.quotas || {}) },
+	    notifications: { ...def.settings.notifications, ...(parsed.settings?.notifications || {}) }
           },
           chapters: Array.isArray(parsed.chapters) && parsed.chapters.length ? parsed.chapters : def.chapters,
           dailyLogs: parsed.dailyLogs || def.dailyLogs,
@@ -4306,7 +4378,17 @@
 
       document.getElementById("set-last-synced").textContent = lastSyncedLabel;
       document.getElementById("set-last-rollover").textContent = state.lastActiveDate || "--";
-    }
+      const nCfg = state.settings.notifications || { enabled: false, intervalHours: 2, startHour: 14, endHour: 23 };
+      document.getElementById("set-notif-enabled").value = String(!!nCfg.enabled);
+      document.getElementById("set-notif-interval").value = String(nCfg.intervalHours || 2);
+      document.getElementById("set-notif-start").value = String(nCfg.startHour ?? 14);
+      document.getElementById("set-notif-end").value = String(nCfg.endHour ?? 23);
+      const permEl = document.getElementById("set-notif-perm-badge");
+      if (permEl && "Notification" in window) {
+        permEl.textContent = `Permission: ${Notification.permission.toUpperCase()}`;
+     } 
+  }
+  
 
     /* ========================================================================
        8. GLOWING NEON CHART.JS ENGINE (STUDYAURA AESTHETIC)
@@ -5552,6 +5634,152 @@
         if (runMidnightRolloverCheck(true)) renderAll();
       }, 30000);
     }
+
+    /* ========================================================================
+       13. PWA INSTALLABILITY (SINGLE-FILE) & INTERVAL NOTIFICATION ENGINE
+       ======================================================================== */
+    let deferredInstallPrompt = null;
+    let lastNotifiedSlotKey = "";
+
+    function initSingleFilePWA() {
+      const svgIcon = encodeURIComponent(
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">` +
+        `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#7c3aed"/><stop offset="100%" stop-color="#0ea5e9"/></linearGradient></defs>` +
+        `<rect width="512" height="512" rx="112" fill="url(#g)"/>` +
+        `<path d="M285 96L152 280h104l-29 136 133-184H256l29-136z" fill="#ffffff"/>` +
+        `</svg>`
+      );
+      const iconUrl = `data:image/svg+xml;charset=utf-8,${svgIcon}`;
+      const manifestObj = {
+        name: "COMEBACK 2027 — JEE & Project 60",
+        short_name: "Comeback 2027",
+        start_url: "./",
+        scope: "./",
+        display: "standalone",
+        background_color: "#06070f",
+        theme_color: "#06070f",
+        icons: [
+          { src: iconUrl, sizes: "192x192", type: "image/svg+xml", purpose: "any maskable" },
+          { src: iconUrl, sizes: "512x512", type: "image/svg+xml", purpose: "any maskable" }
+        ]
+      };
+      const manifestLink = document.getElementById("pwa-manifest-link");
+      if (manifestLink) {
+        manifestLink.href = `data:application/manifest+json;charset=utf-8,${encodeURIComponent(JSON.stringify(manifestObj))}`;
+      }
+
+      window.addEventListener("beforeinstallprompt", (e) => {
+        e.preventDefault();
+        deferredInstallPrompt = e;
+        const installBtn = document.getElementById("btn-install-pwa");
+        if (installBtn) installBtn.style.display = "inline-flex";
+      });
+
+      document.getElementById("btn-install-pwa")?.addEventListener("click", async () => {
+        if (!deferredInstallPrompt) return;
+        deferredInstallPrompt.prompt();
+        const { outcome } = await deferredInstallPrompt.userChoice;
+        if (outcome === "accepted") {
+          showToast("Installing Comeback 2027 app...", "success");
+          document.getElementById("btn-install-pwa").style.display = "none";
+        }
+        deferredInstallPrompt = null;
+      });
+    }
+
+    function getRemainingTodoList() {
+      const queue = computeTodayQueue();
+      const log = getOrCreateDailyLog(getISTDateStr());
+      const pending = [];
+
+      for (const item of queue.items) {
+        const missing = [];
+        if (!item.video) missing.push("Video");
+        if (!item.notes) missing.push("Notes");
+        if (!item.dpp) missing.push("DPP");
+        if (missing.length) {
+          pending.push(`${item.chapter.name} L${item.lecNum} (${missing.join(", ")})`);
+        }
+      }
+
+      const p60Labels = log.mode === "sunday"
+        ? { dpp1: "Pending Weekly DPP", dpp2: "Chapter Quiz / Test", workout: "Workout" }
+        : { live1: "P60 Live 1", live2: "P60 Live 2", dpp1: "P60 DPP 1", dpp2: "P60 DPP 2", workout: "Workout" };
+
+      for (const [key, label] of Object.entries(p60Labels)) {
+        if (!log.p60?.[key]) pending.push(label);
+      }
+      return pending;
+    }
+
+    function fireTodoNotification(isTest = false) {
+      const pending = getRemainingTodoList();
+      const title = isTest ? "COMEBACK 2027 — Test Notification" : "COMEBACK 2027 — Pending To-Do";
+      const body = pending.length === 0
+        ? "All today's tasks are 100% complete!"
+        : `${pending.length} remaining: ${pending.slice(0, 3).join(" • ")}${pending.length > 3 ? ` (+${pending.length - 3} more)` : ""}`;
+
+      showToast(body, isTest ? "success" : "amber");
+
+      if ("Notification" in window && Notification.permission === "granted") {
+        const n = new Notification(title, {
+          body,
+          tag: isTest ? "comeback2027-test" : "comeback2027-interval"
+        });
+        n.onclick = () => {
+          window.focus();
+          switchTab("hub");
+        };
+      } else if (isTest) {
+        showToast("Click '1. Allow Notifications' first for phone popups", "amber");
+      }
+    }
+
+    function checkIntervalReminder() {
+      const cfg = state.settings.notifications;
+      if (!cfg || !cfg.enabled) return;
+      const now = getISTParts();
+      if (now.hour < cfg.startHour || now.hour > cfg.endHour) return;
+      if (now.hour % cfg.intervalHours !== 0) return;
+      if (now.minute > 4) return;
+
+      const slotKey = `${now.dateStr}_${now.hour}`;
+      if (lastNotifiedSlotKey === slotKey) return;
+      if (getRemainingTodoList().length === 0) return;
+
+      lastNotifiedSlotKey = slotKey;
+      fireTodoNotification(false);
+    }
+
+    document.getElementById("form-settings-notifications")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      state.settings.notifications = {
+        enabled: document.getElementById("set-notif-enabled").value === "true",
+        intervalHours: parseInt(document.getElementById("set-notif-interval").value, 10) || 2,
+        startHour: parseInt(document.getElementById("set-notif-start").value, 10) ?? 14,
+        endHour: parseInt(document.getElementById("set-notif-end").value, 10) ?? 23
+      };
+      saveState();
+      renderTab7Settings();
+      showToast(`Reminders ${state.settings.notifications.enabled ? "ON (every " + state.settings.notifications.intervalHours + "h)" : "turned OFF"}`, "success");
+    });
+
+    document.getElementById("btn-enable-notifs")?.addEventListener("click", async () => {
+      if (!("Notification" in window)) {
+        showToast("Notifications not supported in this browser", "amber");
+        return;
+      }
+      const res = await Notification.requestPermission();
+      renderTab7Settings();
+      showToast(res === "granted" ? "Notifications allowed!" : "Permission blocked in browser settings", res === "granted" ? "success" : "amber");
+    });
+
+    document.getElementById("btn-test-notif")?.addEventListener("click", () => {
+      fireTodoNotification(true);
+    });
+
+    initSingleFilePWA();
+    setInterval(checkIntervalReminder, 60000);
 
     bootstrap();
   </script>
