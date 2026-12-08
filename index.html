@@ -4,7 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#06070f" />
-  <link id="pwa-manifest-link" rel="manifest" />
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Comeback 2027" />
   <title>COMEBACK 2027 — Arjuna JEE 2.0 & Project 60 Master Tracker</title>
 
   <!-- Typography -->
@@ -2702,16 +2705,25 @@
           </div>
         </form>
 
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
           <button type="button" class="btn btn-emerald btn-sm" id="btn-enable-notifs">
             <i data-lucide="bell"></i><span>1. Allow Notifications</span>
-          </button>
-          <button type="button" class="btn btn-amber btn-sm" id="btn-test-notif">
-            <i data-lucide="send"></i><span>2. Send Test Notification Now</span>
           </button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-install-pwa" style="display:none;">
             <i data-lucide="smartphone"></i><span>Install Comeback 2027 App</span>
           </button>
+        </div>
+
+        <div class="form-grid" id="custom-notif-box">
+          <div class="field" style="grid-column:1 / -2;">
+            <label for="set-custom-notif-msg">Send Custom Notification to All Installed Devices</label>
+            <input id="set-custom-notif-msg" class="input" type="text" placeholder="e.g. Time for Project 60 DPP + Chemical Equilibrium Notes!" />
+          </div>
+          <div class="field">
+            <button type="button" class="btn btn-amber" id="btn-send-custom-notif" style="width:100%;">
+              <i data-lucide="send"></i><span>Send Custom Notification</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -3088,6 +3100,7 @@
             endHour: 23
           }
         },
+	broadcastNotification: null,
         chapters: SEED_CHAPTERS.map(c => ({ ...c })),
         dailyLogs: {
           [today]: {
@@ -3130,8 +3143,9 @@
             ...(parsed.settings || {}),
             timings: { ...def.settings.timings, ...(parsed.settings?.timings || {}) },
             quotas: { ...def.settings.quotas, ...(parsed.settings?.quotas || {}) },
-	    notifications: { ...def.settings.notifications, ...(parsed.settings?.notifications || {}) }
+            notifications: { ...def.settings.notifications, ...(parsed.settings?.notifications || {}) }
           },
+          broadcastNotification: parsed.broadcastNotification || null,
           chapters: Array.isArray(parsed.chapters) && parsed.chapters.length ? parsed.chapters : def.chapters,
           dailyLogs: parsed.dailyLogs || def.dailyLogs,
           futureModeOverrides: parsed.futureModeOverrides || {},
@@ -5035,11 +5049,12 @@
       });
     }
 
-    function renderAll() {
+function renderAll() {
       const timeline = computeMasterTimeline();
       const stats = getBatchStats();
 
       renderHeader(stats);
+      checkBroadcastNotification();
       renderTab1Hub(timeline, stats);
       renderTab2Arjuna(timeline, stats);
       renderTab3P60(stats);
@@ -5636,43 +5651,60 @@
     }
 
     /* ========================================================================
-       13. PWA INSTALLABILITY (SINGLE-FILE) & INTERVAL NOTIFICATION ENGINE
+       13. PWA INSTALLABILITY (manifest.json + sw.js) & BROADCAST NOTIFICATIONS
        ======================================================================== */
     let deferredInstallPrompt = null;
+    let swRegistration = null;
     let lastNotifiedSlotKey = "";
+    let lastHandledBroadcastId = localStorage.getItem("comeback2027_last_broadcast_id") || "";
+
+    async function registerServiceWorker() {
+      if (!("serviceWorker" in navigator)) return null;
+      try {
+        swRegistration = await navigator.serviceWorker.register("./sw.js", { scope: "./" });
+        return swRegistration;
+      } catch (err) {
+        console.warn("Service Worker registration failed:", err);
+        return null;
+      }
+    }
+
+    async function displaySystemNotification(title, body, tag = "comeback2027-alert") {
+      showToast(body, "amber");
+      if (!("Notification" in window) || Notification.permission !== "granted") return;
+
+      const reg = swRegistration || (await navigator.serviceWorker?.getRegistration("./"));
+      if (reg && typeof reg.showNotification === "function") {
+        await reg.showNotification(title, {
+          body,
+          tag,
+          renotify: true,
+          vibrate: [180, 80, 180]
+        });
+      } else {
+        const n = new Notification(title, { body, tag });
+        n.onclick = () => {
+          window.focus();
+          switchTab("hub");
+        };
+      }
+    }
 
     function initSingleFilePWA() {
-      const svgIcon = encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">` +
-        `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#7c3aed"/><stop offset="100%" stop-color="#0ea5e9"/></linearGradient></defs>` +
-        `<rect width="512" height="512" rx="112" fill="url(#g)"/>` +
-        `<path d="M285 96L152 280h104l-29 136 133-184H256l29-136z" fill="#ffffff"/>` +
-        `</svg>`
-      );
-      const iconUrl = `data:image/svg+xml;charset=utf-8,${svgIcon}`;
-      const manifestObj = {
-        name: "COMEBACK 2027 — JEE & Project 60",
-        short_name: "Comeback 2027",
-        start_url: "./",
-        scope: "./",
-        display: "standalone",
-        background_color: "#06070f",
-        theme_color: "#06070f",
-        icons: [
-          { src: iconUrl, sizes: "192x192", type: "image/svg+xml", purpose: "any maskable" },
-          { src: iconUrl, sizes: "512x512", type: "image/svg+xml", purpose: "any maskable" }
-        ]
-      };
-      const manifestLink = document.getElementById("pwa-manifest-link");
-      if (manifestLink) {
-        manifestLink.href = `data:application/manifest+json;charset=utf-8,${encodeURIComponent(JSON.stringify(manifestObj))}`;
-      }
+      registerServiceWorker();
 
       window.addEventListener("beforeinstallprompt", (e) => {
         e.preventDefault();
         deferredInstallPrompt = e;
         const installBtn = document.getElementById("btn-install-pwa");
         if (installBtn) installBtn.style.display = "inline-flex";
+      });
+
+      window.addEventListener("appinstalled", () => {
+        deferredInstallPrompt = null;
+        const installBtn = document.getElementById("btn-install-pwa");
+        if (installBtn) installBtn.style.display = "none";
+        showToast("Comeback 2027 installed as an app!", "success");
       });
 
       document.getElementById("btn-install-pwa")?.addEventListener("click", async () => {
@@ -5712,27 +5744,11 @@
       return pending;
     }
 
-    function fireTodoNotification(isTest = false) {
+    function fireTodoNotification() {
       const pending = getRemainingTodoList();
-      const title = isTest ? "COMEBACK 2027 — Test Notification" : "COMEBACK 2027 — Pending To-Do";
-      const body = pending.length === 0
-        ? "All today's tasks are 100% complete!"
-        : `${pending.length} remaining: ${pending.slice(0, 3).join(" • ")}${pending.length > 3 ? ` (+${pending.length - 3} more)` : ""}`;
-
-      showToast(body, isTest ? "success" : "amber");
-
-      if ("Notification" in window && Notification.permission === "granted") {
-        const n = new Notification(title, {
-          body,
-          tag: isTest ? "comeback2027-test" : "comeback2027-interval"
-        });
-        n.onclick = () => {
-          window.focus();
-          switchTab("hub");
-        };
-      } else if (isTest) {
-        showToast("Click '1. Allow Notifications' first for phone popups", "amber");
-      }
+      if (pending.length === 0) return;
+      const body = `${pending.length} remaining: ${pending.slice(0, 3).join(" • ")}${pending.length > 3 ? ` (+${pending.length - 3} more)` : ""}`;
+      displaySystemNotification("COMEBACK 2027 — Pending To-Do", body, "comeback2027-interval");
     }
 
     function checkIntervalReminder() {
@@ -5748,7 +5764,16 @@
       if (getRemainingTodoList().length === 0) return;
 
       lastNotifiedSlotKey = slotKey;
-      fireTodoNotification(false);
+      fireTodoNotification();
+    }
+
+    function checkBroadcastNotification() {
+      const b = state.broadcastNotification;
+      if (!b || !b.id || !b.message) return;
+      if (b.id === lastHandledBroadcastId) return;
+      lastHandledBroadcastId = b.id;
+      localStorage.setItem("comeback2027_last_broadcast_id", b.id);
+      displaySystemNotification("COMEBACK 2027", b.message, `comeback2027-bcast-${b.id}`);
     }
 
     document.getElementById("form-settings-notifications")?.addEventListener("submit", (e) => {
@@ -5770,12 +5795,31 @@
         return;
       }
       const res = await Notification.requestPermission();
+      if (res === "granted") await registerServiceWorker();
       renderTab7Settings();
       showToast(res === "granted" ? "Notifications allowed!" : "Permission blocked in browser settings", res === "granted" ? "success" : "amber");
     });
 
-    document.getElementById("btn-test-notif")?.addEventListener("click", () => {
-      fireTodoNotification(true);
+    document.getElementById("btn-send-custom-notif")?.addEventListener("click", async () => {
+      const input = document.getElementById("set-custom-notif-msg");
+      const msg = input?.value.trim();
+      if (!msg) {
+        showToast("Type a custom message first", "amber");
+        return;
+      }
+      if ("Notification" in window && Notification.permission === "default") {
+        await Notification.requestPermission();
+        renderTab7Settings();
+      }
+      const id = `bcast_${Date.now()}`;
+      lastHandledBroadcastId = id;
+      localStorage.setItem("comeback2027_last_broadcast_id", id);
+      state.broadcastNotification = { id, message: msg, sentAt: Date.now() };
+      input.value = "";
+      saveState();
+      await pushToCloud(false);
+      await displaySystemNotification("COMEBACK 2027", msg, `comeback2027-bcast-${id}`);
+      showToast("Custom notification sent to synced devices", "success");
     });
 
     initSingleFilePWA();
