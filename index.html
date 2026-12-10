@@ -2655,6 +2655,43 @@
       </div>
 
       <!-- Smartphone Notifications & App Install Card -->
+      <!-- Project 60 Daily Lecture Count Overrides Card -->
+      <div class="glass-card" style="margin-bottom:18px;border-color:rgba(56,189,248,0.34);">
+        <div class="section-header">
+          <div class="section-title">
+            <i data-lucide="calendar-cog" style="color:var(--cyan);"></i>
+            <span>Project 60 Daily Lecture Overrides (1st Week = 1 Lec/Day)</span>
+          </div>
+          <span id="set-p60-override-count" class="tag tag-cycle mono">0 Custom Dates</span>
+        </div>
+
+        <form id="form-settings-p60-override" class="form-grid" style="margin-bottom:12px;">
+          <div class="field">
+            <label for="set-p60-ov-from">From Date</label>
+            <input id="set-p60-ov-from" class="input mono" type="date" required />
+          </div>
+          <div class="field">
+            <label for="set-p60-ov-to">To Date (Same for 1 Day)</label>
+            <input id="set-p60-ov-to" class="input mono" type="date" required />
+          </div>
+          <div class="field">
+            <label for="set-p60-ov-count">Lectures on Date(s)</label>
+            <select id="set-p60-ov-count" class="select mono">
+              <option value="1" selected>1 Lecture / Day (+1 DPP)</option>
+              <option value="2">2 Lectures / Day (+2 DPPs)</option>
+              <option value="0">0 Lectures (Holiday / Off)</option>
+            </select>
+          </div>
+          <div class="field">
+            <button type="submit" class="btn btn-primary" style="width:100%;">
+              <i data-lucide="plus"></i><span>Apply Date Override</span>
+            </button>
+          </div>
+        </form>
+
+        <div id="set-p60-ov-list" class="rev-alert-chips"></div>
+      </div>
+
       <div class="glass-card glow-violet" style="margin-bottom:18px;">
         <div class="section-header">
           <div class="section-title">
@@ -3093,6 +3130,7 @@
           p60EndDate: "2027-02-09",
           quotas: { present: 1, absent: 2, sunday: 3 },
           weeklySchoolTarget: 3,
+	  p60DailyOverrides: {}, // { 'YYYY-MM-DD': 0 | 1 | 2 }
 	  notifications: {
             enabled: false,
             intervalHours: 2,
@@ -3143,6 +3181,7 @@
             ...(parsed.settings || {}),
             timings: { ...def.settings.timings, ...(parsed.settings?.timings || {}) },
             quotas: { ...def.settings.quotas, ...(parsed.settings?.quotas || {}) },
+	    p60DailyOverrides: { ...(parsed.settings?.p60DailyOverrides || {}) },
             notifications: { ...def.settings.notifications, ...(parsed.settings?.notifications || {}) }
           },
           broadcastNotification: parsed.broadcastNotification || null,
@@ -3570,12 +3609,14 @@
           }
         }
 
-        // Compute P60 Day label
+       // Compute P60 Day label
         const p60Diff = diffDays(state.settings.p60StartDate, cursorDate) + 1;
         const p60Span = Math.max(1, diffDays(state.settings.p60StartDate, state.settings.p60EndDate) + 1);
+        const dayP60Target = getP60DailyLectureTarget(cursorDate);
         let p60Label = "Pre-Start";
         if (p60Diff >= 1 && p60Diff <= p60Span) {
-          p60Label = p60Diff <= 45 ? `Day ${p60Diff} (Syl)` : `Day ${p60Diff} (Rev)`;
+          const suffix = dayP60Target === 1 ? " • 1L" : dayP60Target === 0 ? " • Off" : "";
+          p60Label = (p60Diff <= 45 ? `Day ${p60Diff} (Syl)` : `Day ${p60Diff} (Rev)`) + suffix;
         } else if (p60Diff > p60Span) {
           p60Label = "Done";
         }
@@ -3699,18 +3740,30 @@
       };
     }
 
+    function getP60DailyLectureTarget(dateStr) {
+      const ov = state.settings.p60DailyOverrides || {};
+      if (Object.prototype.hasOwnProperty.call(ov, dateStr)) {
+        return Number(ov[dateStr]);
+      }
+      const mode = dateStr === getISTDateStr()
+        ? getOrCreateDailyLog(dateStr).mode
+        : (state.dailyLogs[dateStr]?.mode || state.futureModeOverrides[dateStr] || (getDayOfWeek(dateStr) === 0 ? "sunday" : "present"));
+      return mode === "sunday" ? 0 : 2;
+    }
+
     function buildAdaptiveSchedule(mode) {
       const t = state.settings.timings;
+      const p60Target = getP60DailyLectureTarget(getISTDateStr());
       if (mode === "present") {
         return [
           { start: t.wakeup, end: t.schoolStart, title: "Spaced Revision & Prep", tag: "D+3 / D+7 & Ready" },
           { start: t.schoolStart, end: t.schoolEnd, title: "School Hours", tag: "Present Mode" },
           { start: t.schoolEnd, end: "14:00", title: "Lunch & Recovery", tag: "Reset" },
           { start: "14:00", end: t.p60S1Start, title: "Arjuna JEE Backlog", tag: `${state.settings.quotas.present} Lecture + Notes` },
-          { start: t.p60S1Start, end: t.p60S1End, title: "Project 60 Live 1", tag: "Live Class" },
+          ...(p60Target >= 1 ? [{ start: t.p60S1Start, end: t.p60S1End, title: "Project 60 Live 1", tag: "Live Class" }] : []),
           { start: t.workoutStart, end: t.workoutEnd, title: "Workout", tag: "Physical Fitness" },
-          { start: t.p60S2Start, end: t.p60S2End, title: "Project 60 Live 2", tag: "Live Class" },
-          { start: t.p60S2End, end: "23:55", title: "P60 & Backlog DPPs", tag: "Practice + Wrap" }
+          ...(p60Target >= 2 ? [{ start: t.p60S2Start, end: t.p60S2End, title: "Project 60 Live 2", tag: "Live Class" }] : []),
+          { start: p60Target >= 2 ? t.p60S2End : t.p60S1End, end: "23:55", title: "P60 & Backlog DPPs", tag: "Practice + Wrap" }
         ];
       }
       if (mode === "absent") {
@@ -3720,10 +3773,10 @@
           { start: "09:30", end: "11:45", title: "Arjuna Backlog L2", tag: "Video + Notes" },
           { start: "12:00", end: "13:30", title: "Backlog DPPs", tag: "Problem Solving" },
           { start: "13:30", end: t.p60S1Start, title: "Lunch / Extra Slot", tag: "Rest or +1 Extra" },
-          { start: t.p60S1Start, end: t.p60S1End, title: "Project 60 Live 1", tag: "Live Class" },
+          ...(p60Target >= 1 ? [{ start: t.p60S1Start, end: t.p60S1End, title: "Project 60 Live 1", tag: "Live Class" }] : []),
           { start: t.workoutStart, end: t.workoutEnd, title: "Workout", tag: "Physical Fitness" },
-          { start: t.p60S2Start, end: t.p60S2End, title: "Project 60 Live 2", tag: "Live Class" },
-          { start: t.p60S2End, end: "23:55", title: "P60 DPPs & Quiz", tag: "Night Drill" }
+          ...(p60Target >= 2 ? [{ start: t.p60S2Start, end: t.p60S2End, title: "Project 60 Live 2", tag: "Live Class" }] : []),
+          { start: p60Target >= 2 ? t.p60S2End : t.p60S1End, end: "23:55", title: "P60 DPPs & Quiz", tag: "Night Drill" }
         ];
       }
       return [
@@ -3856,23 +3909,36 @@
         }).join("");
       }
 
-      // Project 60 & Workout Queue
+     // Project 60 & Workout Queue (Respects Per-Date Lecture Overrides)
       const t = state.settings.timings;
-      const p60Items = log.mode === "sunday"
-        ? [
-            { key: "dpp1", label: "Pending P60 / Weekly DPP", sub: "Clear week's pending sheets", type: "dpp", scoreable: true },
-            { key: "dpp2", label: "Chapter Quiz / Batch Test", sub: "Weekly assessment", type: "dpp", scoreable: true },
-            { key: "workout", label: "Workout Session", sub: `${format12h(t.workoutStart)} – ${format12h(t.workoutEnd)}`, type: "notes", scoreable: false }
-          ]
-        : [
-            { key: "live1", label: "Project 60 Live Session 1", sub: `${format12h(t.p60S1Start)} – ${format12h(t.p60S1End)}`, type: "video", scoreable: false },
-            { key: "live2", label: "Project 60 Live Session 2", sub: `${format12h(t.p60S2Start)} – ${format12h(t.p60S2End)}`, type: "video", scoreable: false },
-            { key: "dpp1", label: "Project 60 DPP 1", sub: "Session 1 practice sheet", type: "dpp", scoreable: true },
-            { key: "dpp2", label: "Project 60 DPP 2", sub: "Session 2 practice sheet", type: "dpp", scoreable: true },
-            { key: "workout", label: "Workout Session", sub: `${format12h(t.workoutStart)} – ${format12h(t.workoutEnd)}`, type: "notes", scoreable: false }
-          ];
+      const p60LecTarget = getP60DailyLectureTarget(today);
+      let p60Items = [];
+      if (log.mode === "sunday" && !Object.prototype.hasOwnProperty.call(state.settings.p60DailyOverrides || {}, today)) {
+        p60Items = [
+          { key: "dpp1", label: "Pending P60 / Weekly DPP", sub: "Clear week's pending sheets", type: "dpp", scoreable: true },
+          { key: "dpp2", label: "Chapter Quiz / Batch Test", sub: "Weekly assessment", type: "dpp", scoreable: true },
+          { key: "workout", label: "Workout Session", sub: `${format12h(t.workoutStart)} – ${format12h(t.workoutEnd)}`, type: "notes", scoreable: false }
+        ];
+      } else {
+        if (p60LecTarget >= 1) {
+          p60Items.push({ key: "live1", label: "Project 60 Live Session 1", sub: `${format12h(t.p60S1Start)} – ${format12h(t.p60S1End)}`, type: "video", scoreable: false });
+        }
+        if (p60LecTarget >= 2) {
+          p60Items.push({ key: "live2", label: "Project 60 Live Session 2", sub: `${format12h(t.p60S2Start)} – ${format12h(t.p60S2End)}`, type: "video", scoreable: false });
+        }
+        if (p60LecTarget >= 1) {
+          p60Items.push({ key: "dpp1", label: "Project 60 DPP 1", sub: "Session 1 practice sheet", type: "dpp", scoreable: true });
+        }
+        if (p60LecTarget >= 2) {
+          p60Items.push({ key: "dpp2", label: "Project 60 DPP 2", sub: "Session 2 practice sheet", type: "dpp", scoreable: true });
+        }
+        p60Items.push({ key: "workout", label: "Workout Session", sub: `${format12h(t.workoutStart)} – ${format12h(t.workoutEnd)}`, type: "notes", scoreable: false });
+      }
 
-      document.getElementById("hub-p60-mode-badge").textContent = log.mode === "sunday" ? "Sunday Assessment + Workout" : "2 Live + 2 DPPs + Workout";
+      document.getElementById("hub-p60-mode-badge").textContent =
+        log.mode === "sunday" && !Object.prototype.hasOwnProperty.call(state.settings.p60DailyOverrides || {}, today)
+          ? "Sunday Assessment + Workout"
+          : `${p60LecTarget} Live + ${p60LecTarget} DPP + Workout`;
       const p60Container = document.getElementById("hub-p60-tasks");
       p60Container.innerHTML = p60Items.map(item => {
         const checked = !!log.p60[item.key];
@@ -4123,7 +4189,11 @@
       document.getElementById("p60-phase-status-text").textContent = `${elapsedPct}% Elapsed`;
 
       document.getElementById("kpi-p60-live").textContent = stats.p60LiveAttended;
-      const expectedLive = Math.max(1, stats.p60CurrentDay * 2);
+      let expectedLive = 0;
+   for (let dIdx = 0; dIdx < stats.p60CurrentDay; dIdx++) {
+     expectedLive += getP60DailyLectureTarget(addDays(state.settings.p60StartDate, dIdx));
+   }
+   expectedLive = Math.max(1, expectedLive);
       const consistency = Math.min(100, Math.round((stats.p60LiveAttended / expectedLive) * 100));
       document.getElementById("kpi-p60-live-pct").textContent = `${consistency}% consistency`;
       document.getElementById("kpi-p60-live-days").textContent = `${stats.p60DaysActive} active days`;
@@ -4400,8 +4470,32 @@
       const permEl = document.getElementById("set-notif-perm-badge");
       if (permEl && "Notification" in window) {
         permEl.textContent = `Permission: ${Notification.permission.toUpperCase()}`;
-     } 
-  }
+      }
+
+      const ovFrom = document.getElementById("set-p60-ov-from");
+      const ovTo = document.getElementById("set-p60-ov-to");
+      if (ovFrom && !ovFrom.value) ovFrom.value = getISTDateStr();
+      if (ovTo && !ovTo.value) ovTo.value = getISTDateStr();
+
+      const ovEntries = Object.entries(state.settings.p60DailyOverrides || {}).sort((a, b) => a[0].localeCompare(b[0]));
+      const ovCountBadge = document.getElementById("set-p60-override-count");
+      if (ovCountBadge) ovCountBadge.textContent = `${ovEntries.length} Custom Date${ovEntries.length === 1 ? "" : "s"}`;
+
+      const ovListEl = document.getElementById("set-p60-ov-list");
+      if (ovListEl) {
+        ovListEl.innerHTML = ovEntries.length === 0
+          ? `<span class="text-muted" style="font-size:0.76rem;">No overrides set (defaults to 2 lectures/day Mon–Sat).</span>`
+          : ovEntries.map(([d, cnt]) => `
+              <div class="rev-chip" style="border-color:rgba(56,189,248,0.4);">
+                <span class="mono">${formatShortDate(d)}</span>
+                <span class="tag ${cnt === 1 ? "tag-active" : cnt === 0 ? "tag-upcoming" : "tag-done"}">${cnt} Lec</span>
+                <button type="button" class="btn-icon" data-del-p60-ov="${d}" style="width:20px;height:20px;" title="Remove override">
+                  <i data-lucide="x" style="width:11px;height:11px;"></i>
+                </button>
+              </div>
+            `).join("");
+      }
+    }
   
 
     /* ========================================================================
@@ -5326,6 +5420,14 @@ function renderAll() {
           renderAll();
           return;
         }
+	const delP60Ov = e.target.closest("[data-del-p60-ov]");
+        if (delP60Ov) {
+          delete state.settings.p60DailyOverrides[delP60Ov.dataset.delP60Ov];
+          saveState();
+          renderAll();
+          showToast("Date override removed", "default");
+          return;
+        }
 
         // Granular PDF Buttons (Subject / Single Chapter)
         const pdfSubjBtn = e.target.closest("[data-pdf-subject]");
@@ -5564,6 +5666,28 @@ function renderAll() {
         renderAll();
         showToast("Quotas & Project 60 dates synced", "success");
       });
+	// Settings: Project 60 Daily Lecture Count Overrides
+      document.getElementById("form-settings-p60-override")?.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const fromStr = document.getElementById("set-p60-ov-from").value;
+        const toStr = document.getElementById("set-p60-ov-to").value || fromStr;
+        const count = parseInt(document.getElementById("set-p60-ov-count").value, 10);
+        if (!fromStr || toStr < fromStr) {
+          showToast("End date must be on or after start date", "amber");
+          return;
+        }
+        if (!state.settings.p60DailyOverrides) state.settings.p60DailyOverrides = {};
+        let cursor = fromStr;
+        let daysAdded = 0;
+        while (cursor <= toStr && daysAdded < 60) {
+          state.settings.p60DailyOverrides[cursor] = count;
+          cursor = addDays(cursor, 1);
+          daysAdded++;
+        }
+        saveState();
+        renderAll();
+        showToast(`Set ${count} lecture/day for ${daysAdded} day${daysAdded === 1 ? "" : "s"}`, "success");
+      });
 
       // Cloud Sync & JSON Safety Backups
       document.getElementById("btn-hdr-sync").addEventListener("click", () => pushToCloud(true));
@@ -5734,9 +5858,16 @@ function renderAll() {
         }
       }
 
-      const p60Labels = log.mode === "sunday"
+      const todayStr = getISTDateStr();
+      const p60Target = getP60DailyLectureTarget(todayStr);
+      const hasOv = Object.prototype.hasOwnProperty.call(state.settings.p60DailyOverrides || {}, todayStr);
+      const p60Labels = (log.mode === "sunday" && !hasOv)
         ? { dpp1: "Pending Weekly DPP", dpp2: "Chapter Quiz / Test", workout: "Workout" }
-        : { live1: "P60 Live 1", live2: "P60 Live 2", dpp1: "P60 DPP 1", dpp2: "P60 DPP 2", workout: "Workout" };
+        : {
+            ...(p60Target >= 1 ? { live1: "P60 Live 1", dpp1: "P60 DPP 1" } : {}),
+            ...(p60Target >= 2 ? { live2: "P60 Live 2", dpp2: "P60 DPP 2" } : {}),
+            workout: "Workout"
+          };
 
       for (const [key, label] of Object.entries(p60Labels)) {
         if (!log.p60?.[key]) pending.push(label);
