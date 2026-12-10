@@ -3480,7 +3480,7 @@
       }).filter(t => t.chapter);
 
       const videosDoneToday = existingTasks.filter(t => t.video).length;
-      const slotsNeeded = Math.max(0, targetQuota - videosDoneToday);
+      const slotsNeeded = Math.max(0, targetQuota - existingTasks.length);
       const usedKeys = new Set(existingTasks.map(t => t.key));
 
       const queuedNew = [];
@@ -3866,11 +3866,12 @@
       } else {
         arjContainer.innerHTML = queue.items.map(item => {
           const ch = item.chapter;
-          const allDone = item.video && item.notes && item.dpp;
-          totalChecks += 3;
+          const hasDpp = !!(item.hasDpp || item.dpp);
+          const allDone = item.video && item.notes && (!hasDpp || item.dpp);
+          totalChecks += hasDpp ? 3 : 2;
           if (item.video) doneChecks++;
           if (item.notes) doneChecks++;
-          if (item.dpp) doneChecks++;
+          if (hasDpp && item.dpp) doneChecks++;
 
           return `
             <div class="task-card ${allDone ? "all-done" : ""}">
@@ -3899,21 +3900,34 @@
                   <span class="check-box"><i data-lucide="check"></i></span>
                   <span>Notes</span>
                 </div>
-                <div class="check-pill type-dpp ${item.dpp ? "checked" : ""}" data-toggle-arj="dpp" data-ch-id="${ch.id}" data-lec="${item.lecNum}">
-                  <span class="check-box"><i data-lucide="check"></i></span>
-                  <span>Paired DPP</span>
-                </div>
+                ${hasDpp ? `
+                  <div class="check-pill type-dpp ${item.dpp ? "checked" : ""}" data-toggle-arj="dpp" data-ch-id="${ch.id}" data-lec="${item.lecNum}">
+                    <span class="check-box"><i data-lucide="check"></i></span>
+                    <span>Paired DPP</span>
+                  </div>
+                  <button type="button" class="btn-icon" data-remove-arj-dpp="true" data-ch-id="${ch.id}" data-lec="${item.lecNum}" style="width:24px;height:24px;" title="Remove Optional DPP">
+                    <i data-lucide="x" style="width:11px;height:11px;"></i>
+                  </button>
+                ` : `
+                  <button type="button" class="btn btn-ghost btn-xs" data-add-arj-dpp="true" data-ch-id="${ch.id}" data-lec="${item.lecNum}" style="border-style:dashed;">
+                    <i data-lucide="plus" style="width:12px;height:12px;"></i><span>DPP</span>
+                  </button>
+                `}
               </div>
             </div>
           `;
         }).join("");
       }
 
-     // Project 60 & Workout Queue (Respects Per-Date Lecture Overrides)
+    // Project 60 & Workout Queue (Live Sessions + Optional +DPP Toggle)
       const t = state.settings.timings;
       const p60LecTarget = getP60DailyLectureTarget(today);
+      const isSundayMode = log.mode === "sunday" && !Object.prototype.hasOwnProperty.call(state.settings.p60DailyOverrides || {}, today);
+      const hasP60Dpp1 = !!(log.p60.hasDpp1 || log.p60.dpp1);
+      const hasP60Dpp2 = !!(log.p60.hasDpp2 || log.p60.dpp2);
       let p60Items = [];
-      if (log.mode === "sunday" && !Object.prototype.hasOwnProperty.call(state.settings.p60DailyOverrides || {}, today)) {
+
+      if (isSundayMode) {
         p60Items = [
           { key: "dpp1", label: "Pending P60 / Weekly DPP", sub: "Clear week's pending sheets", type: "dpp", scoreable: true },
           { key: "dpp2", label: "Chapter Quiz / Batch Test", sub: "Weekly assessment", type: "dpp", scoreable: true },
@@ -3921,31 +3935,32 @@
         ];
       } else {
         if (p60LecTarget >= 1) {
-          p60Items.push({ key: "live1", label: "Project 60 Live Session 1", sub: `${format12h(t.p60S1Start)} – ${format12h(t.p60S1End)}`, type: "video", scoreable: false });
+          p60Items.push({ key: "live1", label: "Project 60 Live Session 1", sub: `${format12h(t.p60S1Start)} – ${format12h(t.p60S1End)}`, type: "video", addDppSlot: !hasP60Dpp1 ? 1 : null });
+        }
+        if (hasP60Dpp1 && p60LecTarget >= 1) {
+          p60Items.push({ key: "dpp1", label: "Project 60 DPP 1", sub: "Session 1 practice sheet", type: "dpp", scoreable: true, removeDppSlot: 1 });
         }
         if (p60LecTarget >= 2) {
-          p60Items.push({ key: "live2", label: "Project 60 Live Session 2", sub: `${format12h(t.p60S2Start)} – ${format12h(t.p60S2End)}`, type: "video", scoreable: false });
+          p60Items.push({ key: "live2", label: "Project 60 Live Session 2", sub: `${format12h(t.p60S2Start)} – ${format12h(t.p60S2End)}`, type: "video", addDppSlot: !hasP60Dpp2 ? 2 : null });
         }
-        if (p60LecTarget >= 1) {
-          p60Items.push({ key: "dpp1", label: "Project 60 DPP 1", sub: "Session 1 practice sheet", type: "dpp", scoreable: true });
-        }
-        if (p60LecTarget >= 2) {
-          p60Items.push({ key: "dpp2", label: "Project 60 DPP 2", sub: "Session 2 practice sheet", type: "dpp", scoreable: true });
+        if (hasP60Dpp2 && p60LecTarget >= 2) {
+          p60Items.push({ key: "dpp2", label: "Project 60 DPP 2", sub: "Session 2 practice sheet", type: "dpp", scoreable: true, removeDppSlot: 2 });
         }
         p60Items.push({ key: "workout", label: "Workout Session", sub: `${format12h(t.workoutStart)} – ${format12h(t.workoutEnd)}`, type: "notes", scoreable: false });
       }
 
-      document.getElementById("hub-p60-mode-badge").textContent =
-        log.mode === "sunday" && !Object.prototype.hasOwnProperty.call(state.settings.p60DailyOverrides || {}, today)
-          ? "Sunday Assessment + Workout"
-          : `${p60LecTarget} Live + ${p60LecTarget} DPP + Workout`;
+      const activeP60Dpps = (p60LecTarget >= 1 && hasP60Dpp1 ? 1 : 0) + (p60LecTarget >= 2 && hasP60Dpp2 ? 1 : 0);
+      document.getElementById("hub-p60-mode-badge").textContent = isSundayMode
+        ? "Sunday Assessment + Workout"
+        : `${p60LecTarget} Live${activeP60Dpps ? ` + ${activeP60Dpps} DPP` : ""} + Workout`;
+
       const p60Container = document.getElementById("hub-p60-tasks");
       p60Container.innerHTML = p60Items.map(item => {
         const checked = !!log.p60[item.key];
         totalChecks++;
         if (checked) doneChecks++;
         return `
-          <div class="task-card ${checked ? "all-done" : ""}" style="flex-direction:row;align-items:center;justify-content:space-between;">
+          <div class="task-card ${checked ? "all-done" : ""}" style="flex-direction:row;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
             <div style="display:flex;align-items:center;gap:10px;min-width:0;">
               <div class="check-pill type-${item.type} ${checked ? "checked" : ""}" data-toggle-p60="${item.key}" style="padding:7px 12px;">
                 <span class="check-box"><i data-lucide="check"></i></span>
@@ -3953,15 +3968,27 @@
               </div>
               <span class="task-sub" style="display:inline-block;">${escapeHtml(item.sub)}</span>
             </div>
-            ${item.scoreable ? `
-              <button type="button" class="btn btn-ghost btn-xs"
-                data-quick-score="p60"
-                data-ch-id=""
-                data-subject="Physics"
-                data-default-title="${escapeHtml(item.label)} (${formatShortDate(today)})">
-                <i data-lucide="award" style="width:12px;height:12px;"></i><span>Score</span>
-              </button>
-            ` : ""}
+            <div style="display:flex;align-items:center;gap:6px;">
+              ${item.addDppSlot ? `
+                <button type="button" class="btn btn-ghost btn-xs" data-add-p60-dpp="${item.addDppSlot}" style="border-style:dashed;">
+                  <i data-lucide="plus" style="width:12px;height:12px;"></i><span>DPP</span>
+                </button>
+              ` : ""}
+              ${item.scoreable ? `
+                <button type="button" class="btn btn-ghost btn-xs"
+                  data-quick-score="p60"
+                  data-ch-id=""
+                  data-subject="Physics"
+                  data-default-title="${escapeHtml(item.label)} (${formatShortDate(today)})">
+                  <i data-lucide="award" style="width:12px;height:12px;"></i><span>Score</span>
+                </button>
+              ` : ""}
+              ${item.removeDppSlot ? `
+                <button type="button" class="btn-icon" data-remove-p60-dpp="${item.removeDppSlot}" style="width:24px;height:24px;" title="Remove Optional DPP">
+                  <i data-lucide="x" style="width:11px;height:11px;"></i>
+                </button>
+              ` : ""}
+            </div>
           </div>
         `;
       }).join("");
@@ -5285,7 +5312,7 @@ function renderAll() {
             }
           }
 
-          if (!task.video && !task.notes && !task.dpp) {
+          if (!task.video && !task.notes && !task.dpp && !task.hasDpp) {
             delete log.arjunaTasks[key];
           }
 
@@ -5301,6 +5328,70 @@ function renderAll() {
           const key = p60Toggle.dataset.toggleP60;
           const log = getOrCreateDailyLog(getISTDateStr());
           log.p60[key] = !log.p60[key];
+          recalculateStreak();
+          saveState();
+          renderAll();
+          return;
+        }
+	// Optional +DPP / Remove DPP for Arjuna Lecture
+        const addArjDppBtn = e.target.closest("[data-add-arj-dpp]");
+        if (addArjDppBtn) {
+          const chId = addArjDppBtn.dataset.chId;
+          const lecNum = parseInt(addArjDppBtn.dataset.lec, 10);
+          const key = `${chId}_L${lecNum}`;
+          const log = getOrCreateDailyLog(getISTDateStr());
+          if (!log.arjunaTasks[key]) {
+            log.arjunaTasks[key] = { chapterId: chId, lecNum, video: false, notes: false, notesDelta: 0, dpp: false, dppDelta: 0, hasDpp: true };
+          } else {
+            log.arjunaTasks[key].hasDpp = true;
+          }
+          saveState();
+          renderAll();
+          showToast("Paired DPP added to today's mission", "default");
+          return;
+        }
+
+        const remArjDppBtn = e.target.closest("[data-remove-arj-dpp]");
+        if (remArjDppBtn) {
+          const chId = remArjDppBtn.dataset.chId;
+          const lecNum = parseInt(remArjDppBtn.dataset.lec, 10);
+          const key = `${chId}_L${lecNum}`;
+          const log = getOrCreateDailyLog(getISTDateStr());
+          const ch = state.chapters.find(c => c.id === chId);
+          const task = log.arjunaTasks[key];
+          if (task) {
+            if (task.dpp && ch) {
+              ch.completedExercises = Math.max(0, ch.completedExercises - (task.dppDelta || 1));
+            }
+            task.dpp = false;
+            task.dppDelta = 0;
+            task.hasDpp = false;
+            if (!task.video && !task.notes) delete log.arjunaTasks[key];
+          }
+          recalculateStreak();
+          saveState();
+          renderAll();
+          return;
+        }
+
+        // Optional +DPP / Remove DPP for Project 60 Session
+        const addP60DppBtn = e.target.closest("[data-add-p60-dpp]");
+        if (addP60DppBtn) {
+          const slot = addP60DppBtn.dataset.addP60Dpp;
+          const log = getOrCreateDailyLog(getISTDateStr());
+          log.p60[`hasDpp${slot}`] = true;
+          saveState();
+          renderAll();
+          showToast(`Project 60 DPP ${slot} added`, "default");
+          return;
+        }
+
+        const remP60DppBtn = e.target.closest("[data-remove-p60-dpp]");
+        if (remP60DppBtn) {
+          const slot = remP60DppBtn.dataset.removeP60Dpp;
+          const log = getOrCreateDailyLog(getISTDateStr());
+          log.p60[`hasDpp${slot}`] = false;
+          log.p60[`dpp${slot}`] = false;
           recalculateStreak();
           saveState();
           renderAll();
@@ -5848,11 +5939,11 @@ function renderAll() {
       const log = getOrCreateDailyLog(getISTDateStr());
       const pending = [];
 
-      for (const item of queue.items) {
+     for (const item of queue.items) {
         const missing = [];
         if (!item.video) missing.push("Video");
         if (!item.notes) missing.push("Notes");
-        if (!item.dpp) missing.push("DPP");
+        if ((item.hasDpp || item.dpp) && !item.dpp) missing.push("DPP");
         if (missing.length) {
           pending.push(`${item.chapter.name} L${item.lecNum} (${missing.join(", ")})`);
         }
@@ -5861,11 +5952,15 @@ function renderAll() {
       const todayStr = getISTDateStr();
       const p60Target = getP60DailyLectureTarget(todayStr);
       const hasOv = Object.prototype.hasOwnProperty.call(state.settings.p60DailyOverrides || {}, todayStr);
+      const hasP60Dpp1 = !!(log.p60?.hasDpp1 || log.p60?.dpp1);
+      const hasP60Dpp2 = !!(log.p60?.hasDpp2 || log.p60?.dpp2);
       const p60Labels = (log.mode === "sunday" && !hasOv)
         ? { dpp1: "Pending Weekly DPP", dpp2: "Chapter Quiz / Test", workout: "Workout" }
         : {
-            ...(p60Target >= 1 ? { live1: "P60 Live 1", dpp1: "P60 DPP 1" } : {}),
-            ...(p60Target >= 2 ? { live2: "P60 Live 2", dpp2: "P60 DPP 2" } : {}),
+            ...(p60Target >= 1 ? { live1: "P60 Live 1" } : {}),
+            ...(p60Target >= 1 && hasP60Dpp1 ? { dpp1: "P60 DPP 1" } : {}),
+            ...(p60Target >= 2 ? { live2: "P60 Live 2" } : {}),
+            ...(p60Target >= 2 && hasP60Dpp2 ? { dpp2: "P60 DPP 2" } : {}),
             workout: "Workout"
           };
 
